@@ -6,27 +6,75 @@
                      (NN tylko po miastach tej grupy) i przejscie do najblizszego sasiada
                      (najblizsze nieodwiedzone miasto), czyli do kolejnej grupy.
 
-Dane: macierze odleglosci losowane przy kazdym uruchomieniu (rozmiary 20, 50, 70, 100),
-statystyki liczone osobno dla kazdego rozmiaru i kazdego algorytmu.
+Dane: trzy instancje (pliki .xlsx z macierza odleglosci, w tym samym folderze co program),
+wczytywane automatycznie przy starcie. Statystyki liczone osobno dla kazdej instancji i kazdego
+algorytmu. (Losowanie macierzy zostalo zakomentowane.)
 Macierz odleglosci: pandas.DataFrame (n x n). Tablica odwiedzonych: 1D numpy (bool).
 """
+import os
 import random
 
 import numpy as np
 import pandas as pd
 
-ROZMIARY = (20, 50, 70, 100)   # rozmiary losowanych macierzy
+PLIKI = ("Dane_TSP_48.xlsx", "Dane_TSP_76.xlsx", "Dane_TSP_127.xlsx")   # instancje (obok programu)
+FOLDER = os.path.dirname(os.path.abspath(__file__))
+
+# ROZMIARY = (20, 50, 70, 100)   # rozmiary losowanych macierzy (wylaczone)
 
 
 # --------------------------------------------------------------------------
-# Losowanie danych
+# Wczytywanie danych
 # --------------------------------------------------------------------------
-def losowa_macierz(liczba_miast, ziarno=None):
-    """Symetryczna macierz odleglosci losowych punktow na plaszczyznie."""
-    generator = np.random.default_rng(ziarno)
-    punkty = generator.random((liczba_miast, 2)) * 100
-    odleglosci = np.sqrt(((punkty[:, None, :] - punkty[None, :, :]) ** 2).sum(axis=2))
-    return pd.DataFrame(odleglosci)
+def wczytaj_macierz(sciezka):
+    """Wczytuje macierz odleglosci z .xlsx/.xls/.csv; rozmiar n x n wykrywany jest z danych.
+    Jesli pierwszy wiersz i pierwsza kolumna to numeracja miast (1..n), sa usuwane; puste komorki
+    na przekatnej (odleglosc miasta od siebie) sa zamieniane na 0."""
+    if sciezka.lower().endswith((".xlsx", ".xls")):
+        ramka = pd.read_excel(sciezka, header=None)
+    else:
+        ramka = pd.read_csv(sciezka, header=None)
+    ramka = ramka.apply(pd.to_numeric, errors="coerce").dropna(how="all").dropna(axis=1, how="all")
+    tablica = ramka.to_numpy(dtype=float, copy=True)   # kopia - do zapisu
+
+    # numeracja miast: wiersz 0 i kolumna 0 (bez naroznika) to dokladnie 1..n
+    m = tablica.shape[0] - 1
+    if (tablica.shape[0] == tablica.shape[1] and m >= 2
+            and np.array_equal(tablica[0, 1:], np.arange(1, m + 1))
+            and np.array_equal(tablica[1:, 0], np.arange(1, m + 1))):
+        tablica = tablica[1:, 1:]
+
+    nazwa = os.path.basename(sciezka)
+    if tablica.shape[0] != tablica.shape[1]:
+        raise ValueError(f"{nazwa}: wczytano {tablica.shape[0]}x{tablica.shape[1]}, "
+                         "a macierz odleglosci musi byc kwadratowa. Sprawdz uklad pliku.")
+    np.fill_diagonal(tablica, np.nan_to_num(np.diag(tablica)))   # pusta przekatna -> 0
+    if np.isnan(tablica).any():
+        raise ValueError(f"{nazwa}: w macierzy sa puste lub nieliczbowe komorki poza przekatna.")
+    return pd.DataFrame(tablica)
+
+
+def wczytaj_instancje():
+    """Wczytuje wszystkie pliki z PLIKI z folderu programu. Zwraca slownik nazwa_pliku -> macierz."""
+    instancje = {}
+    for nazwa in PLIKI:
+        sciezka = os.path.join(FOLDER, nazwa)
+        if not os.path.isfile(sciezka):
+            raise FileNotFoundError(f"Brak pliku {nazwa} w folderze programu: {FOLDER}")
+        instancje[nazwa] = wczytaj_macierz(sciezka)
+        print(f"Wczytano {nazwa}: {instancje[nazwa].shape[0]}x{instancje[nazwa].shape[1]}")
+    return instancje
+
+
+# --------------------------------------------------------------------------
+# Losowanie danych (wylaczone - uzywamy plikow z instancjami)
+# --------------------------------------------------------------------------
+# def losowa_macierz(liczba_miast, ziarno=None):
+#     """Symetryczna macierz odleglosci losowych punktow na plaszczyznie."""
+#     generator = np.random.default_rng(ziarno)
+#     punkty = generator.random((liczba_miast, 2)) * 100
+#     odleglosci = np.sqrt(((punkty[:, None, :] - punkty[None, :, :]) ** 2).sum(axis=2))
+#     return pd.DataFrame(odleglosci)
 
 
 # --------------------------------------------------------------------------
@@ -34,25 +82,23 @@ def losowa_macierz(liczba_miast, ziarno=None):
 # --------------------------------------------------------------------------
 def dlugosc_trasy(macierz, trasa):
     """Dlugosc trasy zamknietej (z powrotem do miasta startowego)."""
-    suma = 0.0
-    for a, b in zip(trasa, trasa[1:] + trasa[:1]):
-        suma += macierz.iat[a, b]
-    return suma
+    miasta = np.asarray(trasa)
+    odleglosci = macierz.to_numpy() if hasattr(macierz, "to_numpy") else macierz
+    return float(odleglosci[miasta, np.roll(miasta, -1)].sum())
 
 
-def posortowani_sasiedzi(macierz, biezace, wykluczone):
-    """Dozwoleni sasiedzi `biezace` (poza `wykluczone`, tablica bool) posortowani rosnaco
-    po odleglosci. Iterujemy po wierszu ramki danych (macierz.iloc[biezace])."""
-    wiersz = macierz.iloc[biezace]
-    kandydaci = wiersz[~wykluczone]
-    return kandydaci.sort_values(kind="stable")  # Series: indeks = miasto, wartosc = odleglosc
+def najblizszy_sasiad(odleglosci, biezace, wykluczone):
+    """Najblizsze miasto od `biezace` poza `wykluczone` (tablica bool). Wynik jak pierwszy element
+    stabilnego sortowania wiersza: przy remisie wybierane jest miasto o mniejszym numerze."""
+    return int(np.where(wykluczone, np.inf, odleglosci[biezace]).argmin())
 
 
 # --------------------------------------------------------------------------
 # 1) Podstawowy NN
 # --------------------------------------------------------------------------
 def nn_podstawowy(macierz, start=None):
-    liczba_miast = len(macierz)
+    odleglosci = macierz.to_numpy()                  # jednorazowa konwersja ramki do tablicy
+    liczba_miast = len(odleglosci)
     odwiedzone = np.zeros(liczba_miast, dtype=bool)  # tablica przebytych (1D)
     if start is None:
         start = random.randrange(liczba_miast)       # losowe miasto poczatkowe
@@ -61,8 +107,8 @@ def nn_podstawowy(macierz, start=None):
 
     biezace = start
     for _ in range(liczba_miast - 1):
-        nastepne = posortowani_sasiedzi(macierz, biezace, odwiedzone).index[0]
-        trasa.append(int(nastepne))
+        nastepne = najblizszy_sasiad(odleglosci, biezace, odwiedzone)
+        trasa.append(nastepne)
         odwiedzone[nastepne] = True
         biezace = nastepne
 
@@ -139,7 +185,8 @@ def grupuj_dynamicznie(macierz):
 
 def nn_z_grupami(macierz, liczba_grup=None, start=None):
     """liczba_grup=None -> k wybierane automatycznie (sylwetka); liczba -> stale k."""
-    liczba_miast = len(macierz)
+    odleglosci = macierz.to_numpy()
+    liczba_miast = len(odleglosci)
     if liczba_grup is None:
         etykiety, _ = grupuj_dynamicznie(macierz)
     else:
@@ -159,7 +206,7 @@ def nn_z_grupami(macierz, liczba_grup=None, start=None):
         if wykluczone.all():
             # grupa wyczerpana -> idziemy do najblizszego sasiada (z dowolnej grupy)
             wykluczone = odwiedzone
-        nastepne = int(posortowani_sasiedzi(macierz, biezace, wykluczone).index[0])
+        nastepne = najblizszy_sasiad(odleglosci, biezace, wykluczone)
         trasa.append(nastepne)
         odwiedzone[nastepne] = True
         biezace = nastepne
@@ -178,22 +225,24 @@ def opis_statystyk(nazwa, dlugosci, wygrane):
             f"wygrane: {wygrane}/{len(tablica)}")
 
 
-def wypisz_statystyki(nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, macierze):
-    for rozmiar in ROZMIARY:
-        liczba = len(dlugosci[rozmiar][nazwy[0]])
+def wypisz_statystyki(instancje, nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, serie):
+    for plik, macierz in instancje.items():
+        liczba = len(dlugosci[plik][nazwy[0]])
         if liczba == 0:
             continue
-        print(f"Macierz {rozmiar}x{rozmiar} (uruchomien: {liczba}, remisy: {remisy[rozmiar]})")
+        n = len(macierz)
+        print(f"Instancja {plik} ({n}x{n}) (uruchomien: {liczba}, remisy: {remisy[plik]})")
         for nazwa in nazwy:
-            print(opis_statystyk(nazwa, dlugosci[rozmiar][nazwa], wygrane[rozmiar][nazwa]))
-        # porownanie minimow: w ilu macierzach (po wszystkich N uruchomieniach) algorytm mial mniejsze minimum
-        czesci = [f"{nazwa}: {min_wygrane[rozmiar][nazwa]}" for nazwa in nazwy]
-        print(f"  mniejsze minimum w macierzach ({macierze[rozmiar]}): " + " | ".join(czesci)
-              + f" | remisy: {min_remisy[rozmiar]}")
+            print(opis_statystyk(nazwa, dlugosci[plik][nazwa], wygrane[plik][nazwa]))
+        # porownanie minimow: w ilu seriach N uruchomien algorytm mial mniejsze minimum
+        czesci = [f"{nazwa}: {min_wygrane[plik][nazwa]}" for nazwa in nazwy]
+        print(f"  mniejsze minimum w seriach ({serie[plik]}): " + " | ".join(czesci)
+              + f" | remisy: {min_remisy[plik]}")
 
 
 def main():
-    najmniejszy = min(ROZMIARY)
+    instancje = wczytaj_instancje()
+    najmniejszy = min(len(m) for m in instancje.values())
     tekst_k = input(f"Liczba grup k (1..{najmniejszy}, Enter = automatycznie, sylwetka): ").strip()
     k = int(tekst_k) if tekst_k.isdigit() and 1 <= int(tekst_k) <= najmniejszy else None
     nazwa_grup = "NN z grupami (auto)" if k is None else f"NN z grupami k={k}"
@@ -204,69 +253,62 @@ def main():
     }
     nazwy = list(algorytmy)
 
-    # statystyki osobno dla kazdego rozmiaru macierzy i kazdego algorytmu
-    dlugosci = {r: {nazwa: [] for nazwa in nazwy} for r in ROZMIARY}
-    wygrane = {r: {nazwa: 0 for nazwa in nazwy} for r in ROZMIARY}
-    remisy = {r: 0 for r in ROZMIARY}
-    min_wygrane = {r: {nazwa: 0 for nazwa in nazwy} for r in ROZMIARY}  # macierze z mniejszym minimum
-    min_remisy = {r: 0 for r in ROZMIARY}
-    macierze = {r: 0 for r in ROZMIARY}                                 # liczba wylosowanych macierzy
+    # statystyki osobno dla kazdej instancji i kazdego algorytmu
+    dlugosci = {p: {nazwa: [] for nazwa in nazwy} for p in instancje}
+    wygrane = {p: {nazwa: 0 for nazwa in nazwy} for p in instancje}
+    remisy = {p: 0 for p in instancje}
+    min_wygrane = {p: {nazwa: 0 for nazwa in nazwy} for p in instancje}  # serie z mniejszym minimum
+    min_remisy = {p: 0 for p in instancje}
+    serie = {p: 0 for p in instancje}                                    # liczba serii N uruchomien
 
-    opis_rozmiarow = ", ".join(f"{r}x{r}" for r in ROZMIARY)
     while True:
-        tekst = input(f"\nIle razy losowac macierz dla kazdego rozmiaru ({opis_rozmiarow})? "
+        # --- losowanie macierzy wylaczone (instancje z plikow) ---
+        # tekst = input(f"\nIle razy losowac macierz dla kazdego rozmiaru ({opis_rozmiarow})? "
+        #               "(Enter = koniec): ").strip()
+        # ...
+        tekst = input("\nIle razy uruchomic algorytmy na kazdej instancji (N)? "
                       "(Enter = koniec): ").strip()
         if not tekst:
             break
         if not tekst.isdigit() or int(tekst) < 1:
             print("Podaj liczbe calkowita >= 1.")
             continue
-        liczba_macierzy = int(tekst)
+        liczba_uruchomien = int(tekst)
 
-        tekst = input("Ile razy uruchomic algorytmy na kazdej wylosowanej macierzy (N)? "
-                      "(Enter = 1): ").strip()
-        if not tekst:
-            liczba_uruchomien = 1
-        elif tekst.isdigit() and int(tekst) >= 1:
-            liczba_uruchomien = int(tekst)
-        else:
-            print("Podaj liczbe calkowita >= 1.")
-            continue
-
-        for rozmiar in ROZMIARY:
-            for _ in range(liczba_macierzy):
-                macierz = losowa_macierz(rozmiar)            # nowa macierz w kazdym losowaniu
-                minima = {nazwa: float("inf") for nazwa in nazwy}   # minimum z N uruchomien na tej macierzy
-                for _ in range(liczba_uruchomien):
-                    # kazde uruchomienie: kazdy algorytm raz, wspolne miasto startowe
-                    start = random.randrange(rozmiar)
-                    wyniki = {}
-                    for nazwa, funkcja in algorytmy.items():
-                        _, dlugosc = funkcja(macierz, start)
-                        wyniki[nazwa] = dlugosc
-                        dlugosci[rozmiar][nazwa].append(dlugosc)
-                        minima[nazwa] = min(minima[nazwa], dlugosc)
-                    minimum = min(wyniki.values())
-                    zwyciezcy = [nazwa for nazwa, d in wyniki.items() if d <= minimum + 1e-9]
-                    if len(zwyciezcy) == 1:
-                        wygrane[rozmiar][zwyciezcy[0]] += 1
-                    else:
-                        remisy[rozmiar] += 1
-                # porownanie minimow obu algorytmow dla tej macierzy
-                najmniejsze = min(minima.values())
-                lepsze = [nazwa for nazwa, m in minima.items() if m <= najmniejsze + 1e-9]
-                macierze[rozmiar] += 1
-                if len(lepsze) == 1:
-                    min_wygrane[rozmiar][lepsze[0]] += 1
+        for plik, macierz in instancje.items():
+            n = len(macierz)
+            # macierz = losowa_macierz(rozmiar)                  # (wylaczone) nowa macierz w kazdym losowaniu
+            minima = {nazwa: float("inf") for nazwa in nazwy}   # minimum z N uruchomien na tej instancji
+            for _ in range(liczba_uruchomien):
+                # kazde uruchomienie: kazdy algorytm raz, wspolne miasto startowe
+                start = random.randrange(n)
+                wyniki = {}
+                for nazwa, funkcja in algorytmy.items():
+                    _, dlugosc = funkcja(macierz, start)
+                    wyniki[nazwa] = dlugosc
+                    dlugosci[plik][nazwa].append(dlugosc)
+                    minima[nazwa] = min(minima[nazwa], dlugosc)
+                minimum = min(wyniki.values())
+                zwyciezcy = [nazwa for nazwa, d in wyniki.items() if d <= minimum + 1e-9]
+                if len(zwyciezcy) == 1:
+                    wygrane[plik][zwyciezcy[0]] += 1
                 else:
-                    min_remisy[rozmiar] += 1
-            print(f"  ... gotowe {rozmiar}x{rozmiar}")
+                    remisy[plik] += 1
+            # porownanie minimow obu algorytmow w tej serii
+            najmniejsze = min(minima.values())
+            lepsze = [nazwa for nazwa, m in minima.items() if m <= najmniejsze + 1e-9]
+            serie[plik] += 1
+            if len(lepsze) == 1:
+                min_wygrane[plik][lepsze[0]] += 1
+            else:
+                min_remisy[plik] += 1
+            print(f"  ... gotowe {plik}")
 
         print()
-        wypisz_statystyki(nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, macierze)
+        wypisz_statystyki(instancje, nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, serie)
 
     print("\n=== Wyniki sesji ===")
-    wypisz_statystyki(nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, macierze)
+    wypisz_statystyki(instancje, nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, serie)
 
 
 if __name__ == "__main__":
