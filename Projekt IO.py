@@ -104,7 +104,6 @@ def nn_podstawowy(macierz, start=None):
         start = random.randrange(liczba_miast)       # losowe miasto poczatkowe
     trasa = [start]
     odwiedzone[start] = True
-
     biezace = start
     for _ in range(liczba_miast - 1):
         nastepne = najblizszy_sasiad(odleglosci, biezace, odwiedzone)
@@ -211,7 +210,7 @@ def nn_z_grupami(macierz, liczba_grup=None, start=None):
         odwiedzone[nastepne] = True
         biezace = nastepne
 
-    return trasa, dlugosc_trasy(macierz, trasa)
+    return trasa, tour_length(trasa, d)
 
 
 # --------------------------------------------------------------------------
