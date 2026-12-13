@@ -9,10 +9,19 @@
 Dane: trzy instancje (pliki .xlsx z macierza odleglosci, w tym samym folderze co program),
 wczytywane automatycznie przy starcie. Statystyki liczone osobno dla kazdej instancji i kazdego
 algorytmu. (Losowanie macierzy zostalo zakomentowane.)
+Tryb 2 programu bada wplyw parametrow (k = 5/10/20/auto oraz miasto startowe).
+Tryb 3 to wariant trybu 2 bez k=auto: k = 5/10/20, a miasto startowe badane przy k=10 (zamiast auto).
+Najlepsze trasy sa dopisywane do pliku najlepsze_wyniki.csv obok programu (trwaly dziennik rekordow),
+a statystyki (min, srednia, odch. std., czasy, wygrane) sa kumulowane w statystyki.json / statystyki.csv.
 Macierz odleglosci: pandas.DataFrame (n x n). Tablica odwiedzonych: 1D numpy (bool).
 """
+import csv
+import json
 import os
 import random
+import time
+from datetime import datetime
+from io import StringIO
 
 import numpy as np
 import pandas as pd
@@ -21,6 +30,14 @@ PLIKI = ("Dane_TSP_48.xlsx", "Dane_TSP_76.xlsx", "Dane_TSP_127.xlsx")   # instan
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 
 # ROZMIARY = (20, 50, 70, 100)   # rozmiary losowanych macierzy (wylaczone)
+
+# wartosci parametrow badanych w trybie 2 (po 4 wartosci kazdego)
+K_DO_BADANIA = (5, 10, 20, None)      # liczba grup k; None = automatycznie (sylwetka)
+K_TRYB_3 = 10                         # tryb 3: k ustawione na te wartosc przy badaniu miasta startowego
+PLIK_REKORDOW = os.path.join(FOLDER, "najlepsze_wyniki.csv")   # trwaly dziennik rekordow (obok programu)
+PLIK_STATYSTYK = os.path.join(FOLDER, "statystyki.json")       # kumulowane statystyki (stan programu)
+PLIK_STATYSTYK_CSV = os.path.join(FOLDER, "statystyki.csv")    # to samo w czytelnej formie (Excel)
+INTERWAL_ZAPISU = 5.0                                          # co ile sekund zapisywac statystyki w trakcie pracy
 
 
 # --------------------------------------------------------------------------
@@ -215,51 +232,400 @@ def nn_z_grupami(macierz, liczba_grup=None, start=None):
 
 
 # --------------------------------------------------------------------------
+# Trwaly dziennik rekordow
+# --------------------------------------------------------------------------
+def ponow_do_skutku(opis, sprobuj):
+    """Gdy zapis sie nie udal (np. plik otwarty w Excelu), pozwala zamknac plik i ponowic zapis."""
+    while not sprobuj():
+        try:
+            odpowiedz = input(f"{opis}: zapis sie nie udal (plik zablokowany). Zamknij plik w Excelu i "
+                              "nacisnij Enter, aby ponowic (q = pomin): ")
+        except EOFError:
+            return
+        if odpowiedz.strip().lower() == "q":
+            return
+
+
+class DziennikRekordow:
+    """Trwaly dziennik najlepszych tras (CSV obok programu). Przy starcie wczytuje dotychczasowe
+    rekordy, a dopisuje wiersz tylko wtedy, gdy trasa jest krotsza od najlepszej dla tego samego
+    klucza (instancja, algorytm, parametry). Rekordy przezywaja restart programu."""
+    NAGLOWEK = ["data", "instancja", "algorytm", "parametry", "dlugosc", "trasa"]
+
+    def __init__(self, sciezka):
+        self.sciezka = sciezka
+        self.najlepsze = {}        # (instancja, algorytm, parametry) -> najkrotsza znana dlugosc
+        self.oczekujace = []       # wiersze, ktorych nie udalo sie zapisac (np. plik otwarty w Excelu)
+        self.ostrzezono = False
+        self.wczytane = 0
+        self.nowe = 0
+        if os.path.isfile(sciezka):
+            try:
+                with open(sciezka, newline="", encoding="utf-8") as plik:
+                    for wiersz in csv.DictReader(plik, delimiter=";"):
+                        try:
+                            klucz = (wiersz["instancja"], wiersz["algorytm"], wiersz["parametry"])
+                            dlugosc = float(wiersz["dlugosc"])
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        self.wczytane += 1
+                        if klucz not in self.najlepsze or dlugosc < self.najlepsze[klucz]:
+                            self.najlepsze[klucz] = dlugosc
+            except OSError:
+                print(f"UWAGA: nie mozna odczytac {os.path.basename(sciezka)} - zaczynam bez wczytanych rekordow.")
+
+    def zglos(self, instancja, algorytm, parametry, trasa, dlugosc):
+        """Zapisuje trase, jesli jest krotsza od najlepszej znanej dla (instancja, algorytm, parametry)."""
+        klucz = (instancja, algorytm, parametry)
+        if klucz in self.najlepsze and dlugosc >= self.najlepsze[klucz] - 1e-9:
+            return False
+        self.najlepsze[klucz] = dlugosc
+        self.nowe += 1
+        self.oczekujace.append([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), instancja, algorytm, parametry,
+                                repr(float(dlugosc)), " ".join(str(int(m) + 1) for m in trasa)])
+        self.zapisz()
+        return True
+
+    def zapisz(self):
+        """Dopisuje oczekujace wiersze do pliku; gdy plik jest zablokowany, zostawia je na pozniej."""
+        if not self.oczekujace:
+            return True
+        try:
+            nowy_plik = not os.path.isfile(self.sciezka) or os.path.getsize(self.sciezka) == 0
+            with open(self.sciezka, "a", newline="", encoding="utf-8") as plik:
+                zapis = csv.writer(plik, delimiter=";")
+                if nowy_plik:
+                    zapis.writerow(self.NAGLOWEK)
+                zapis.writerows(self.oczekujace)
+            self.oczekujace = []
+            self.ostrzezono = False
+            return True
+        except OSError:
+            if not self.ostrzezono:
+                print(f"  UWAGA: nie mozna zapisac do {os.path.basename(self.sciezka)} (zamknij plik w Excelu). "
+                      "Rekordy zostana dopisane przy kolejnym udanym zapisie lub na koniec.")
+                self.ostrzezono = True
+            return False
+
+    def zamknij(self):
+        ponow_do_skutku("Dziennik rekordow", self.zapisz)
+        print(f"Dziennik rekordow: {self.sciezka} (nowych rekordow w tej sesji: {self.nowe})")
+
+
+def opis_parametrow(algorytm, k, start="losowy"):
+    """Tekst parametrow uzywany jako czesc klucza w dzienniku rekordow."""
+    if algorytm == "NN":
+        return f"start={start}"
+    return f"k={'auto' if k is None else k}, start={start}"
+
+
+class Statystyki:
+    """Statystyki kumulowane przez wszystkie sesje dla kazdego klucza (instancja, algorytm, parametry):
+    liczba uruchomien, minimum, srednia, odchylenie standardowe (aktualizacja Welforda - bez zapamietywania
+    pojedynczych wynikow) oraz czasy (najkrotszy, najdluzszy, sredni). Dla "NN z grupami" dodatkowo zlicza
+    porownania z NN (wygrane, remisy). Stan trafia do JSON, a czytelna kopia do CSV (przecinki
+    dziesietne, pod polski Excel). Zapis: co INTERWAL_ZAPISU sekund, po kazdej serii i na koncu programu."""
+    NAGLOWEK_CSV = ["instancja", "algorytm", "parametry", "uruchomien", "min", "srednia", "odch_std",
+                    "czas_min_ms", "czas_max_ms", "czas_sr_ms",
+                    "porownan_z_NN", "wygrane_grupy", "wygrane_NN", "remisy", "ostatnia_aktualizacja"]
+
+    def __init__(self, sciezka_json, sciezka_csv):
+        self.sciezka_json = sciezka_json
+        self.sciezka_csv = sciezka_csv
+        self.algorytmy = {}      # (instancja, algorytm, parametry) -> liczniki
+        self.porownania = {}     # (instancja, parametry grup) -> liczniki porownan z NN
+        self.zmienione = set()
+        self.brudny = False
+        self.ostrzezono = set()
+        self.ostatni_zapis = time.monotonic()
+        self.wczytane = 0
+        self._wczytaj()
+
+    def _wczytaj(self):
+        if not os.path.isfile(self.sciezka_json):
+            return
+        try:
+            with open(self.sciezka_json, encoding="utf-8") as plik:
+                stan = json.load(plik)
+            algorytmy, porownania = {}, {}
+            for klucz, wartosc in stan["algorytmy"].items():
+                czesci = tuple(klucz.split("|"))
+                if len(czesci) != 3 or wartosc["n"] < 1:
+                    raise ValueError("zly klucz")
+                algorytmy[czesci] = wartosc
+            for klucz, wartosc in stan["porownania"].items():
+                czesci = tuple(klucz.split("|"))
+                if len(czesci) != 2:
+                    raise ValueError("zly klucz")
+                porownania[czesci] = wartosc
+            self.algorytmy, self.porownania = algorytmy, porownania
+            self.wczytane = sum(w["n"] for w in algorytmy.values())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            print(f"UWAGA: nie mozna wczytac {os.path.basename(self.sciezka_json)} - zaczynam od zera "
+                  "(stary plik zapisuje jako .bak).")
+            try:
+                os.replace(self.sciezka_json, self.sciezka_json + ".bak")
+            except OSError:
+                pass
+
+    # ---- zbieranie danych ----
+    def dodaj(self, instancja, algorytm, parametry, dlugosc, czas):
+        """Dolicza jedno uruchomienie (dlugosc trasy, czas w sekundach)."""
+        klucz = (instancja, algorytm, parametry)
+        dlugosc, czas = float(dlugosc), float(czas)
+        w = self.algorytmy.get(klucz)
+        if w is None:
+            w = self.algorytmy[klucz] = {"n": 0, "srednia": 0.0, "m2": 0.0, "min": dlugosc,
+                                         "czas_min": czas, "czas_max": czas, "czas_srednia": 0.0, "ostatnio": ""}
+        w["n"] += 1
+        delta = dlugosc - w["srednia"]
+        w["srednia"] += delta / w["n"]
+        w["m2"] += delta * (dlugosc - w["srednia"])
+        if dlugosc < w["min"]:
+            w["min"] = dlugosc
+        if czas < w["czas_min"]:
+            w["czas_min"] = czas
+        if czas > w["czas_max"]:
+            w["czas_max"] = czas
+        w["czas_srednia"] += (czas - w["czas_srednia"]) / w["n"]
+        self.zmienione.add(klucz)
+        self.brudny = True
+        if time.monotonic() - self.ostatni_zapis >= INTERWAL_ZAPISU:
+            self.zapisz()
+
+    def _porownanie(self, instancja, parametry_grup):
+        klucz = (instancja, parametry_grup)
+        if klucz not in self.porownania:
+            self.porownania[klucz] = {"porownan": 0, "wygrane_grupy": 0, "wygrane_nn": 0, "remisy": 0}
+        self.zmienione.add((instancja, "NN z grupami", parametry_grup))
+        self.brudny = True
+        return self.porownania[klucz]
+
+    def porownanie_uruchomienia(self, instancja, parametry_grup, zwyciezca):
+        """Jedno uruchomienie obu algorytmow z tym samym startem; zwyciezca: nazwa algorytmu albo None (remis)."""
+        p = self._porownanie(instancja, parametry_grup)
+        p["porownan"] += 1
+        if zwyciezca == "NN z grupami":
+            p["wygrane_grupy"] += 1
+        elif zwyciezca == "NN":
+            p["wygrane_nn"] += 1
+        else:
+            p["remisy"] += 1
+
+    # ---- zapis ----
+    def _kolejnosc(self, klucz):
+        return (PLIKI.index(klucz[0]) if klucz[0] in PLIKI else len(PLIKI), klucz[1] != "NN", klucz[2])
+
+    def _csv(self):
+        wyjscie = StringIO()
+        zapis = csv.writer(wyjscie, delimiter=";", lineterminator="\r\n")
+        zapis.writerow(self.NAGLOWEK_CSV)
+
+        def liczba(x, miejsca):
+            return f"{x:.{miejsca}f}".replace(".", ",")
+
+        for klucz in sorted(self.algorytmy, key=self._kolejnosc):
+            w = self.algorytmy[klucz]
+            p = self.porownania.get((klucz[0], klucz[2])) if klucz[1] == "NN z grupami" else None
+            porownanie = ([p["porownan"], p["wygrane_grupy"], p["wygrane_nn"], p["remisy"]] if p else [""] * 4)
+            zapis.writerow([klucz[0], klucz[1], klucz[2], w["n"], liczba(w["min"], 2), liczba(w["srednia"], 2),
+                            liczba((w["m2"] / w["n"]) ** 0.5, 2),
+                            liczba(w["czas_min"] * 1000, 3), liczba(w["czas_max"] * 1000, 3),
+                            liczba(w["czas_srednia"] * 1000, 3)] + porownanie + [w["ostatnio"]])
+        return wyjscie.getvalue()
+
+    def _zapisz_plik(self, sciezka, tresc):
+        tymczasowy = sciezka + ".tmp"
+        try:
+            with open(tymczasowy, "w", encoding="utf-8", newline="") as plik:
+                plik.write(tresc)
+            os.replace(tymczasowy, sciezka)
+            self.ostrzezono.discard(sciezka)
+            return True
+        except OSError:
+            if sciezka not in self.ostrzezono:
+                print(f"  UWAGA: nie mozna zapisac {os.path.basename(sciezka)} (zamknij plik w Excelu). "
+                      "Zapis zostanie ponowiony.")
+                self.ostrzezono.add(sciezka)
+            try:
+                os.remove(tymczasowy)
+            except OSError:
+                pass
+            return False
+
+    def zapisz(self):
+        """Zapisuje stan (JSON) i czytelna kopie (CSV). Zwraca True, gdy nic nie czeka na zapis."""
+        self.ostatni_zapis = time.monotonic()
+        if not self.brudny:
+            return True
+        teraz = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for klucz in self.zmienione:
+            if klucz in self.algorytmy:
+                self.algorytmy[klucz]["ostatnio"] = teraz
+        self.zmienione = set()
+        stan = {"algorytmy": {"|".join(k): w for k, w in self.algorytmy.items()},
+                "porownania": {"|".join(k): w for k, w in self.porownania.items()}}
+        zapisano_json = self._zapisz_plik(self.sciezka_json, json.dumps(stan, indent=1))
+        zapisano_csv = self._zapisz_plik(self.sciezka_csv, self._csv())
+        self.brudny = not (zapisano_json and zapisano_csv)
+        return not self.brudny
+
+    def zamknij(self):
+        ponow_do_skutku("Statystyki", self.zapisz)
+        lacznie = sum(w["n"] for w in self.algorytmy.values())
+        print(f"Statystyki: {self.sciezka_csv} (uruchomien algorytmow lacznie: {lacznie})")
+
+
+# --------------------------------------------------------------------------
 # Konsola
 # --------------------------------------------------------------------------
-def opis_statystyk(nazwa, dlugosci, wygrane):
-    """Jedna linia statystyk: minimum, srednia, mediana, odchylenie standardowe, wygrane."""
+def opis_statystyk(nazwa, dlugosci, wygrane, czasy):
+    """Dwie linie: statystyki dlugosci tras (min, srednia, odch. std., wygrane)
+    oraz czas pojedynczego uruchomienia (najkrotszy, najdluzszy, srednia) w ms."""
     tablica = np.array(dlugosci)
+    ms = np.array(czasy) * 1000
     return (f"  {nazwa:22s} | min: {tablica.min():.2f} | srednia: {tablica.mean():.2f} | "
-            f"mediana: {np.median(tablica):.2f} | odch.std: {tablica.std():.2f} | "
-            f"wygrane: {wygrane}/{len(tablica)}")
+            f"odch.std: {tablica.std():.2f} | "
+            f"wygrane: {wygrane}/{len(tablica)}\n"
+            f"  {'':22s} | czas [ms]: najkrotszy {ms.min():.3f} | najdluzszy {ms.max():.3f} | "
+            f"srednia {ms.mean():.3f}")
 
 
-def wypisz_statystyki(instancje, nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, serie):
+def wypisz_statystyki(instancje, k_instancji, nazwy, dlugosci, czasy, wygrane, remisy):
     for plik, macierz in instancje.items():
         liczba = len(dlugosci[plik][nazwy[0]])
         if liczba == 0:
             continue
         n = len(macierz)
-        print(f"Instancja {plik} ({n}x{n}) (uruchomien: {liczba}, remisy: {remisy[plik]})")
+        opis_k = "auto" if k_instancji[plik] is None else k_instancji[plik]
+        print(f"Instancja {plik} ({n}x{n}), k: {opis_k} (uruchomien: {liczba}, remisy: {remisy[plik]})")
         for nazwa in nazwy:
-            print(opis_statystyk(nazwa, dlugosci[plik][nazwa], wygrane[plik][nazwa]))
-        # porownanie minimow: w ilu seriach N uruchomien algorytm mial mniejsze minimum
-        czesci = [f"{nazwa}: {min_wygrane[plik][nazwa]}" for nazwa in nazwy]
-        print(f"  mniejsze minimum w seriach ({serie[plik]}): " + " | ".join(czesci)
-              + f" | remisy: {min_remisy[plik]}")
+            print(opis_statystyk(nazwa, dlugosci[plik][nazwa], wygrane[plik][nazwa], czasy[plik][nazwa]))
 
 
-def main():
-    instancje = wczytaj_instancje()
-    najmniejszy = min(len(m) for m in instancje.values())
-    tekst_k = input(f"Liczba grup k (1..{najmniejszy}, Enter = automatycznie, sylwetka): ").strip()
-    k = int(tekst_k) if tekst_k.isdigit() and 1 <= int(tekst_k) <= najmniejszy else None
-    nazwa_grup = "NN z grupami (auto)" if k is None else f"NN z grupami k={k}"
+# --------------------------------------------------------------------------
+# Tryb 2: badanie wplywu parametrow
+# --------------------------------------------------------------------------
+def serie_uruchomien(funkcja, macierz, liczba_powtorzen, start=None, zapis=None):
+    """Uruchamia funkcja(macierz, start) wielokrotnie; start=None -> losowe miasto w kazdym
+    uruchomieniu. zapis = (dziennik, statystyki, instancja, algorytm, parametry) -> wyniki trafiaja do
+    dziennika rekordow i do statystyk kumulowanych. Zwraca (dlugosci tras, czasy uruchomien w sekundach)."""
+    dlugosci, czasy = [], []
+    for _ in range(liczba_powtorzen):
+        miasto = start if start is not None else random.randrange(len(macierz))
+        t0 = time.perf_counter()
+        trasa, dlugosc = funkcja(macierz, miasto)
+        czas = time.perf_counter() - t0
+        czasy.append(czas)
+        dlugosci.append(dlugosc)
+        if zapis is not None:
+            dziennik, statystyki, instancja, algorytm, parametry = zapis
+            dziennik.zglos(instancja, algorytm, parametry, trasa, dlugosc)
+            statystyki.dodaj(instancja, algorytm, parametry, dlugosc, czas)
+    return dlugosci, czasy
+
+
+def wypisz_tabele(naglowek, wiersze):
+    """wiersze: lista (etykieta, dlugosci, czasy w sekundach)."""
+    print(f"\n{naglowek}")
+    print(f"  {'wartosc':34s} | {'min':>10s} | {'srednia':>10s} | {'odch.std':>9s} | "
+          f"czas [ms]: najkrotszy / najdluzszy / srednia")
+    for etykieta, dlugosci, czasy in wiersze:
+        d = np.array(dlugosci)
+        ms = np.array(czasy) * 1000
+        print(f"  {etykieta:34s} | {d.min():10.2f} | {d.mean():10.2f} | {d.std():9.2f} | "
+              f"{ms.min():9.3f} / {ms.max():9.3f} / {ms.mean():9.3f}")
+
+
+def badaj_parametry(instancje, dziennik, statystyki, tryb3=False):
+    """Dla kazdej instancji bada liczbe grup k oraz miasto startowe (4 miasta); badany jest jeden
+    parametr naraz, drugi ma wartosc domyslna.
+    Tryb 2: k = 5, 10, 20, auto; miasto startowe przy k=auto; start losowy przy badaniu k.
+    Tryb 3: k = 5, 10, 20 (bez auto); miasto startowe przy k=K_TRYB_3 (10) zamiast auto."""
+    tekst = input("Ile powtorzen dla kazdej wartosci parametru (N)? (Enter = 100): ").strip()
+    if not tekst:
+        liczba = 100
+    elif tekst.isdigit() and int(tekst) >= 1:
+        liczba = int(tekst)
+    else:
+        print("Podaj liczbe calkowita >= 1.")
+        return
+    lista_k = [k for k in K_DO_BADANIA if k is not None] if tryb3 else list(K_DO_BADANIA)
+    k_startowe = K_TRYB_3 if tryb3 else None            # k uzywane przy badaniu miasta startowego
+    opis_k_startowego = "auto" if k_startowe is None else k_startowe
+    wartosci_domyslne = {"k": f"k={opis_k_startowego}", "start": "start losowy"}
+
+    def pozostale(badany):
+        """Opis parametrow trzymanych na wartosciach domyslnych (bez badanego)."""
+        return "pozostale: " + ", ".join(v for nazwa, v in wartosci_domyslne.items() if nazwa != badany)
+
+    for plik, macierz in instancje.items():
+        n = len(macierz)
+        print(f"\n##### {plik} ({n}x{n}) #####")
+
+        def zapis(algorytm, k=None, start="losowy"):
+            return (dziennik, statystyki, plik, algorytm, opis_parametrow(algorytm, k, start))
+
+        dl, cz = serie_uruchomien(nn_podstawowy, macierz, liczba, zapis=zapis("NN"))
+        nn_wiersz = ("NN (odniesienie, start losowy)", dl, cz)
+
+        # 1) liczba grup k
+        wiersze = [nn_wiersz]
+        for k in lista_k:
+            dl, cz = serie_uruchomien(lambda m, s, k=k: nn_z_grupami(m, k, s), macierz, liczba,
+                                      zapis=zapis("NN z grupami", k))
+            wiersze.append((f"NN z grupami, k={'auto' if k is None else k}", dl, cz))
+        wypisz_tabele(f"--- parametr: liczba grup k (powtorzen: {liczba}; {pozostale('k')}) ---", wiersze)
+
+        # 2) miasto startowe (4 stale miasta; NN jest deterministyczny, wiec 1 uruchomienie)
+        starty = [0, n // 3, 2 * n // 3, n - 1]
+        wiersze = []
+        for st in starty:
+            dl, cz = serie_uruchomien(nn_podstawowy, macierz, 1, start=st, zapis=zapis("NN", None, st + 1))
+            wiersze.append((f"NN, start={st + 1}", dl, cz))
+            dl, cz = serie_uruchomien(lambda m, s: nn_z_grupami(m, k_startowe, s), macierz, liczba, start=st,
+                                      zapis=zapis("NN z grupami", k_startowe, st + 1))
+            wiersze.append((f"NN z grupami ({'auto' if k_startowe is None else 'k=' + str(k_startowe)}), "
+                            f"start={st + 1}", dl, cz))
+        wypisz_tabele(f"--- parametr: miasto startowe (NN: 1 uruchomienie, grupy: powtorzen {liczba}; "
+                      f"{pozostale('start')}) ---", wiersze)
+        statystyki.zapisz()
+
+    print("\nKoniec badania parametrow.")
+
+
+# --------------------------------------------------------------------------
+# Tryb 1: uruchomienia algorytmow
+# --------------------------------------------------------------------------
+def uruchom_sesje(instancje, dziennik, statystyki):
+    print("\nTryb: 1 = uruchomienia algorytmow\n"
+          "      2 = badanie parametrow (k = 5/10/20/auto, miasto startowe przy k=auto)\n"
+          f"      3 = badanie parametrow bez k=auto (k = 5/10/20, miasto startowe przy k={K_TRYB_3})")
+    tryb = input("Wybierz tryb (Enter = 1): ").strip()
+    if tryb in ("2", "3"):
+        badaj_parametry(instancje, dziennik, statystyki, tryb3=(tryb == "3"))
+        return
+
+    # liczba grup k ustawiana osobno dla kazdej instancji (Enter = automatycznie, sylwetka)
+    k_instancji = {}
+    for plik, macierz in instancje.items():
+        n = len(macierz)
+        tekst_k = input(f"Liczba grup k dla {plik} (1..{n}, Enter = automatycznie, sylwetka): ").strip()
+        if tekst_k and not (tekst_k.isdigit() and 1 <= int(tekst_k) <= n):
+            print(f"  Niepoprawne k - dla {plik} uzyto trybu automatycznego.")
+        k_instancji[plik] = int(tekst_k) if tekst_k.isdigit() and 1 <= int(tekst_k) <= n else None
 
     algorytmy = {
-        "NN": lambda m, s: nn_podstawowy(m, s),
-        nazwa_grup: lambda m, s: nn_z_grupami(m, k, s),
+        "NN": lambda m, s, k: nn_podstawowy(m, s),
+        "NN z grupami": lambda m, s, k: nn_z_grupami(m, k, s),
     }
     nazwy = list(algorytmy)
 
     # statystyki osobno dla kazdej instancji i kazdego algorytmu
     dlugosci = {p: {nazwa: [] for nazwa in nazwy} for p in instancje}
+    czasy = {p: {nazwa: [] for nazwa in nazwy} for p in instancje}       # czasy pojedynczych uruchomien [s]
     wygrane = {p: {nazwa: 0 for nazwa in nazwy} for p in instancje}
     remisy = {p: 0 for p in instancje}
-    min_wygrane = {p: {nazwa: 0 for nazwa in nazwy} for p in instancje}  # serie z mniejszym minimum
-    min_remisy = {p: 0 for p in instancje}
-    serie = {p: 0 for p in instancje}                                    # liczba serii N uruchomien
 
     while True:
         # --- losowanie macierzy wylaczone (instancje z plikow) ---
@@ -277,38 +643,50 @@ def main():
 
         for plik, macierz in instancje.items():
             n = len(macierz)
+            parametry_grup = opis_parametrow("NN z grupami", k_instancji[plik])
             # macierz = losowa_macierz(rozmiar)                  # (wylaczone) nowa macierz w kazdym losowaniu
-            minima = {nazwa: float("inf") for nazwa in nazwy}   # minimum z N uruchomien na tej instancji
             for _ in range(liczba_uruchomien):
                 # kazde uruchomienie: kazdy algorytm raz, wspolne miasto startowe
                 start = random.randrange(n)
                 wyniki = {}
                 for nazwa, funkcja in algorytmy.items():
-                    _, dlugosc = funkcja(macierz, start)
+                    t0 = time.perf_counter()
+                    trasa, dlugosc = funkcja(macierz, start, k_instancji[plik])
+                    czas = time.perf_counter() - t0
+                    czasy[plik][nazwa].append(czas)
                     wyniki[nazwa] = dlugosc
                     dlugosci[plik][nazwa].append(dlugosc)
-                    minima[nazwa] = min(minima[nazwa], dlugosc)
+                    parametry = opis_parametrow(nazwa, k_instancji[plik])
+                    dziennik.zglos(plik, nazwa, parametry, trasa, dlugosc)
+                    statystyki.dodaj(plik, nazwa, parametry, dlugosc, czas)
                 minimum = min(wyniki.values())
                 zwyciezcy = [nazwa for nazwa, d in wyniki.items() if d <= minimum + 1e-9]
                 if len(zwyciezcy) == 1:
                     wygrane[plik][zwyciezcy[0]] += 1
                 else:
                     remisy[plik] += 1
-            # porownanie minimow obu algorytmow w tej serii
-            najmniejsze = min(minima.values())
-            lepsze = [nazwa for nazwa, m in minima.items() if m <= najmniejsze + 1e-9]
-            serie[plik] += 1
-            if len(lepsze) == 1:
-                min_wygrane[plik][lepsze[0]] += 1
-            else:
-                min_remisy[plik] += 1
+                statystyki.porownanie_uruchomienia(plik, parametry_grup, zwyciezcy[0] if len(zwyciezcy) == 1 else None)
+            statystyki.zapisz()
             print(f"  ... gotowe {plik}")
 
         print()
-        wypisz_statystyki(instancje, nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, serie)
+        wypisz_statystyki(instancje, k_instancji, nazwy, dlugosci, czasy, wygrane, remisy)
 
     print("\n=== Wyniki sesji ===")
-    wypisz_statystyki(instancje, nazwy, dlugosci, wygrane, remisy, min_wygrane, min_remisy, serie)
+    wypisz_statystyki(instancje, k_instancji, nazwy, dlugosci, czasy, wygrane, remisy)
+
+
+def main():
+    instancje = wczytaj_instancje()
+    dziennik = DziennikRekordow(PLIK_REKORDOW)
+    statystyki = Statystyki(PLIK_STATYSTYK, PLIK_STATYSTYK_CSV)
+    print(f"Dziennik rekordow: {os.path.basename(PLIK_REKORDOW)} (wczytano wpisow: {dziennik.wczytane})")
+    print(f"Statystyki kumulowane: {os.path.basename(PLIK_STATYSTYK_CSV)} (wczytano uruchomien: {statystyki.wczytane})")
+    try:
+        uruchom_sesje(instancje, dziennik, statystyki)
+    finally:
+        dziennik.zamknij()          # zapis oczekujacych rekordow takze przy przerwaniu (Ctrl+C)
+        statystyki.zamknij()
 
 
 if __name__ == "__main__":
