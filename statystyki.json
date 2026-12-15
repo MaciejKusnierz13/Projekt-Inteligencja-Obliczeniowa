@@ -529,6 +529,126 @@
    "czas_max": 0.09384059999138117,
    "czas_srednia": 0.001981241718501182,
    "ostatnio": "2026-12-14 20:05:33"
+  },
+  "Dane_TSP_48.xlsx|Wspinaczka multistart|restarty=10, ruch=2-opt": {
+   "n": 20000,
+   "srednia": 10789.376449999978,
+   "m2": 141808678.7079515,
+   "min": 10628.0,
+   "czas_min": 0.02241749968379736,
+   "czas_max": 0.13777279993519187,
+   "czas_srednia": 0.030293440394592634,
+   "ostatnio": "2026-12-14 23:06:40"
+  },
+  "Dane_TSP_76.xlsx|Wspinaczka multistart|restarty=10, ruch=2-opt": {
+   "n": 20000,
+   "srednia": 110124.40412891867,
+   "m2": 15957696818.89317,
+   "min": 108159.43827413766,
+   "czas_min": 0.0578409000299871,
+   "czas_max": 0.2705504996702075,
+   "czas_srednia": 0.07751258885387795,
+   "ostatnio": "2026-12-14 23:35:51"
+  },
+  "Dane_TSP_127.xlsx|Wspinaczka multistart|restarty=10, ruch=2-opt": {
+   "n": 20000,
+   "srednia": 122324.12972632964,
+   "m2": 25631340654.541996,
+   "min": 118812.98105455904,
+   "czas_min": 0.1997591000981629,
+   "czas_max": 0.5649454002268612,
+   "czas_srednia": 0.25316964886372334,
+   "ostatnio": "2026-12-15 00:49:41"
+  },
+  "Dane_TSP_48.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=5, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 10756.412299999996,
+   "m2": 63617651.08709992,
+   "min": 10628.0,
+   "czas_min": 0.014424600172787905,
+   "czas_max": 0.05147959990426898,
+   "czas_srednia": 0.017423465139791292,
+   "ostatnio": "2026-12-14 23:06:40"
+  },
+  "Dane_TSP_48.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=10, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 10729.272000000003,
+   "m2": 67340012.1600001,
+   "min": 10628.0,
+   "czas_min": 0.015754600055515766,
+   "czas_max": 0.07201719982549548,
+   "czas_srednia": 0.01923999904096125,
+   "ostatnio": "2026-12-14 23:06:40"
+  },
+  "Dane_TSP_48.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=20, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 10691.983999999984,
+   "m2": 38136557.440000385,
+   "min": 10628.0,
+   "czas_min": 0.01824750006198883,
+   "czas_max": 0.052480800077319145,
+   "czas_srednia": 0.022341105031408435,
+   "ostatnio": "2026-12-14 23:06:40"
+  },
+  "Dane_TSP_76.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=5, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 109739.44301537261,
+   "m2": 4563240781.65339,
+   "min": 108159.43827413768,
+   "czas_min": 0.023549499921500683,
+   "czas_max": 0.13069440005347133,
+   "czas_srednia": 0.0316569577723274,
+   "ostatnio": "2026-12-14 23:35:51"
+  },
+  "Dane_TSP_76.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=10, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 109608.01239856367,
+   "m2": 3592726753.6845465,
+   "min": 108159.43827413766,
+   "czas_min": 0.024959000293165445,
+   "czas_max": 0.17452519992366433,
+   "czas_srednia": 0.03368923386763772,
+   "ostatnio": "2026-12-14 23:35:51"
+  },
+  "Dane_TSP_76.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=20, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 109737.26243842904,
+   "m2": 5421679010.094898,
+   "min": 108159.43827413766,
+   "czas_min": 0.0268244999460876,
+   "czas_max": 0.15803129971027374,
+   "czas_srednia": 0.03798807288864638,
+   "ostatnio": "2026-12-14 23:35:51"
+  },
+  "Dane_TSP_127.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=5, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 121517.06034225928,
+   "m2": 10756638142.412603,
+   "min": 118435.89969990065,
+   "czas_min": 0.053104199934750795,
+   "czas_max": 0.16291840001940727,
+   "czas_srednia": 0.06577713709105724,
+   "ostatnio": "2026-12-15 00:49:41"
+  },
+  "Dane_TSP_127.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=10, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 121405.41372088534,
+   "m2": 11411063824.779764,
+   "min": 118382.34921156672,
+   "czas_min": 0.057723499834537506,
+   "czas_max": 0.8795524998567998,
+   "czas_srednia": 0.07229877822538842,
+   "ostatnio": "2026-12-15 00:49:41"
+  },
+  "Dane_TSP_127.xlsx|Wspinaczka z NN z grupami|restarty=10, start=NN z grupami k=20, ruch=2-opt": {
+   "n": 10000,
+   "srednia": 121045.5987766859,
+   "m2": 9354926187.119806,
+   "min": 118293.52381566977,
+   "czas_min": 0.06497470010071993,
+   "czas_max": 0.16435099998489022,
+   "czas_srednia": 0.07914279036154052,
+   "ostatnio": "2026-12-15 00:49:41"
   }
  },
  "porownania": {

@@ -16,6 +16,10 @@ Dane_TSP_48.xlsx;NN z grupami;k=auto, start=17;11000;13178,00;13492,58;57,03;5,9
 Dane_TSP_48.xlsx;NN z grupami;k=auto, start=33;11000;13255,00;13478,58;155,89;6,012;64,424;8,989;;;;;2026-12-13 01:11:36
 Dane_TSP_48.xlsx;NN z grupami;k=auto, start=48;11000;12918,00;12993,98;137,06;6,025;22,801;7,903;;;;;2026-12-13 01:11:38
 Dane_TSP_48.xlsx;NN z grupami;k=auto, start=losowy;11001;12435,00;13698,95;702,16;6,232;73,632;9,074;1;0;1;0;2026-12-13 01:11:26
+Dane_TSP_48.xlsx;Wspinaczka multistart;restarty=10, ruch=2-opt;20000;10628,00;10789,38;84,20;22,417;137,773;30,293;;;;;2026-12-14 23:06:40
+Dane_TSP_48.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=10, ruch=2-opt;10000;10628,00;10729,27;82,06;15,755;72,017;19,240;;;;;2026-12-14 23:06:40
+Dane_TSP_48.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=20, ruch=2-opt;10000;10628,00;10691,98;61,75;18,248;52,481;22,341;;;;;2026-12-14 23:06:40
+Dane_TSP_48.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=5, ruch=2-opt;10000;10628,00;10756,41;79,76;14,425;51,480;17,423;;;;;2026-12-14 23:06:40
 Dane_TSP_76.xlsx;NN;start=1;7;153461,92;153461,92;0,00;0,246;0,644;0,385;;;;;2026-12-14 19:43:45
 Dane_TSP_76.xlsx;NN;start=26;7;142174,40;142174,40;0,00;0,237;0,342;0,258;;;;;2026-12-14 19:45:20
 Dane_TSP_76.xlsx;NN;start=51;7;153822,65;153822,65;0,00;0,236;0,375;0,271;;;;;2026-12-14 19:47:00
@@ -34,6 +38,10 @@ Dane_TSP_76.xlsx;NN z grupami;k=auto, start=26;11000;121272,83;143183,99;6797,88
 Dane_TSP_76.xlsx;NN z grupami;k=auto, start=51;11000;119930,73;147488,47;12190,73;10,291;34,324;13,135;;;;;2026-12-13 01:12:13
 Dane_TSP_76.xlsx;NN z grupami;k=auto, start=76;11000;117537,09;143039,80;9099,99;10,287;30,973;12,967;;;;;2026-12-13 01:12:16
 Dane_TSP_76.xlsx;NN z grupami;k=auto, start=losowy;11000;117901,76;146029,65;9365,35;10,184;28,173;13,113;;;;;2026-12-13 01:11:48
+Dane_TSP_76.xlsx;Wspinaczka multistart;restarty=10, ruch=2-opt;20000;108159,44;110124,40;893,24;57,841;270,550;77,513;;;;;2026-12-14 23:35:51
+Dane_TSP_76.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=10, ruch=2-opt;10000;108159,44;109608,01;599,39;24,959;174,525;33,689;;;;;2026-12-14 23:35:51
+Dane_TSP_76.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=20, ruch=2-opt;10000;108159,44;109737,26;736,32;26,824;158,031;37,988;;;;;2026-12-14 23:35:51
+Dane_TSP_76.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=5, ruch=2-opt;10000;108159,44;109739,44;675,52;23,549;130,694;31,657;;;;;2026-12-14 23:35:51
 Dane_TSP_127.xlsx;NN;start=1;7;135751,78;135751,78;0,00;0,408;0,698;0,545;;;;;2026-12-14 19:57:19
 Dane_TSP_127.xlsx;NN;start=127;7;144222,21;144222,21;0,00;0,387;0,446;0,406;;;;;2026-12-14 20:03:34
 Dane_TSP_127.xlsx;NN;start=43;7;147608,65;147608,65;0,00;0,389;0,572;0,425;;;;;2026-12-14 19:59:24
@@ -52,3 +60,7 @@ Dane_TSP_127.xlsx;NN z grupami;k=auto, start=127;11000;126400,06;151372,08;7175,
 Dane_TSP_127.xlsx;NN z grupami;k=auto, start=43;11000;127187,82;149177,73;6756,76;20,387;56,727;25,338;;;;;2026-12-13 01:13:01
 Dane_TSP_127.xlsx;NN z grupami;k=auto, start=85;11000;131242,61;155200,04;7507,16;20,978;55,650;25,323;;;;;2026-12-13 01:13:16
 Dane_TSP_127.xlsx;NN z grupami;k=auto, start=losowy;11000;126581,19;150048,81;7457,35;20,957;71,154;25,666;;;;;2026-12-13 01:12:36
+Dane_TSP_127.xlsx;Wspinaczka multistart;restarty=10, ruch=2-opt;20000;118812,98;122324,13;1132,06;199,759;564,945;253,170;;;;;2026-12-15 00:49:41
+Dane_TSP_127.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=10, ruch=2-opt;10000;118382,35;121405,41;1068,23;57,723;879,552;72,299;;;;;2026-12-15 00:49:41
+Dane_TSP_127.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=20, ruch=2-opt;10000;118293,52;121045,60;967,21;64,975;164,351;79,143;;;;;2026-12-15 00:49:41
+Dane_TSP_127.xlsx;Wspinaczka z NN z grupami;restarty=10, start=NN z grupami k=5, ruch=2-opt;10000;118435,90;121517,06;1037,14;53,104;162,918;65,777;;;;;2026-12-15 00:49:41

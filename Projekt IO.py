@@ -14,6 +14,14 @@ Tryb 3 to wariant trybu 2 bez k=auto: k = 5/10/20, a miasto startowe badane przy
 Najlepsze trasy sa dopisywane do pliku najlepsze_wyniki.csv obok programu (trwaly dziennik rekordow),
 a statystyki (min, srednia, odch. std., czasy, wygrane) sa kumulowane w statystyki.json / statystyki.csv.
 Macierz odleglosci: pandas.DataFrame (n x n). Tablica odwiedzonych: 1D numpy (bool).
+
+Na starcie program pyta, ktory algorytm uruchomic:
+  1 = NN i NN z grupami (tryby 1/2/3 opisane wyzej)
+  2 = wspinaczka z multistartem (iterated hill climbing): wielokrotnie trasa startowa i wspinaczka
+      ruchem 2-opt (odwrocenie fragmentu trasy) do lokalnego optimum; wynikiem jest najlepsza z R tras.
+      Porownywane sa naraz: wspinaczka klasyczna (losowa trasa startowa) oraz wspinaczka, ktora startuje
+      z trasy NN z grupami (k = 5, 10, 20; bez auto) - w kazdym restarcie nowy podzial na grupy.
+      Wyniki trafiaja do tych samych plikow (najlepsze_wyniki.csv, statystyki.json / statystyki.csv).
 """
 import csv
 import json
@@ -33,6 +41,8 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 
 # wartosci parametrow badanych w trybie 2 (po 4 wartosci kazdego)
 K_DO_BADANIA = (5, 10, 20, None)      # liczba grup k; None = automatycznie (sylwetka)
+K_WSPINACZKA = (5, 10, 20)             # wspinaczka ze startem z NN z grupami: wartosci k (bez auto)
+RESTARTY_DOMYSLNIE = 10               # wspinaczka: domyslna liczba restartow R w jednym uruchomieniu
 K_TRYB_3 = 10                         # tryb 3: k ustawione na te wartosc przy badaniu miasta startowego
 PLIK_REKORDOW = os.path.join(FOLDER, "najlepsze_wyniki.csv")   # trwaly dziennik rekordow (obok programu)
 PLIK_STATYSTYK = os.path.join(FOLDER, "statystyki.json")       # kumulowane statystyki (stan programu)
@@ -232,6 +242,54 @@ def nn_z_grupami(macierz, liczba_grup=None, start=None):
 
 
 # --------------------------------------------------------------------------
+# 3) Wspinaczka z multistartem (iterated hill climbing, ruch 2-opt)
+# --------------------------------------------------------------------------
+NAZWA_WSPINACZKI = "Wspinaczka multistart"                 # start: losowa trasa
+NAZWA_WSPINACZKI_GRUPY = "Wspinaczka z NN z grupami"       # start: trasa z NN z grupami
+
+
+def wspinaczka_2opt(odleglosci, trasa, maska):
+    """Wspinaczka (najlepsze ulepszenie): w kazdym kroku sprawdza wszystkie ruchy 2-opt (odwrocenie
+    fragmentu trasy), wykonuje ten, ktory najbardziej skraca trase, i konczy w lokalnym optimum.
+    Zmienia `trasa` (tablica numpy) w miejscu. `maska` - dozwolone pary pozycji (i < j)."""
+    while True:
+        nastepne = np.roll(trasa, -1)
+        a, b = trasa[:, None], nastepne[:, None]        # krawedz (a,b) zaczyna sie na pozycji i
+        c, d = trasa[None, :], nastepne[None, :]        # krawedz (c,d) zaczyna sie na pozycji j
+        zmiana = odleglosci[a, c] + odleglosci[b, d] - odleglosci[a, b] - odleglosci[c, d]
+        zmiana = np.where(maska, zmiana, np.inf)
+        i, j = np.unravel_index(zmiana.argmin(), zmiana.shape)
+        if zmiana[i, j] >= -1e-9:
+            return trasa                                # lokalne optimum
+        trasa[i + 1:j + 1] = trasa[i + 1:j + 1][::-1].copy()
+
+
+def wspinaczka_multistart(macierz, restarty=RESTARTY_DOMYSLNIE, k_start=None):
+    """R razy: trasa startowa -> wspinaczka 2-opt do lokalnego optimum. Trasa startowa: losowa
+    (k_start=None) albo wyznaczona przez NN z grupami dla k_start grup (w kazdym restarcie nowy podzial
+    na grupy i nowe miasto startowe). Zwraca najlepsza z R tras (zaczyna sie od miasta 0, trasa
+    zamknieta) i jej dlugosc."""
+    odleglosci = macierz.to_numpy()
+    n = len(odleglosci)
+    if not np.allclose(odleglosci, odleglosci.T):
+        raise ValueError("Wspinaczka 2-opt zaklada symetryczna macierz odleglosci.")
+    maska = np.triu(np.ones((n, n), dtype=bool), k=1)
+    maska[0, n - 1] = False                              # odwrocenie calej trasy nic nie zmienia
+    najlepsza, najlepsza_dlugosc = None, np.inf
+    for _ in range(restarty):
+        if k_start is None:
+            trasa = np.array(random.sample(range(n), n))
+        else:
+            trasa = np.array(nn_z_grupami(macierz, k_start)[0])
+        wspinaczka_2opt(odleglosci, trasa, maska)
+        dlugosc = dlugosc_trasy(odleglosci, trasa)
+        if dlugosc < najlepsza_dlugosc:
+            najlepsza, najlepsza_dlugosc = trasa.copy(), dlugosc
+    pozycja_zera = int(np.where(najlepsza == 0)[0][0])
+    return [int(m) for m in np.roll(najlepsza, -pozycja_zera)], najlepsza_dlugosc
+
+
+# --------------------------------------------------------------------------
 # Trwaly dziennik rekordow
 # --------------------------------------------------------------------------
 def ponow_do_skutku(opis, sprobuj):
@@ -317,6 +375,13 @@ def opis_parametrow(algorytm, k, start="losowy"):
     if algorytm == "NN":
         return f"start={start}"
     return f"k={'auto' if k is None else k}, start={start}"
+
+
+def opis_wspinaczki(restarty, k_start=None):
+    """Parametry wspinaczki jako czesc klucza w dzienniku rekordow i statystykach."""
+    if k_start is None:
+        return f"restarty={restarty}, ruch=2-opt"
+    return f"restarty={restarty}, start=NN z grupami k={k_start}, ruch=2-opt"
 
 
 class Statystyki:
@@ -479,15 +544,15 @@ class Statystyki:
 # --------------------------------------------------------------------------
 # Konsola
 # --------------------------------------------------------------------------
-def opis_statystyk(nazwa, dlugosci, wygrane, czasy):
+def opis_statystyk(nazwa, dlugosci, wygrane, czasy, szerokosc=22):
     """Dwie linie: statystyki dlugosci tras (min, srednia, odch. std., wygrane)
     oraz czas pojedynczego uruchomienia (najkrotszy, najdluzszy, srednia) w ms."""
     tablica = np.array(dlugosci)
     ms = np.array(czasy) * 1000
-    return (f"  {nazwa:22s} | min: {tablica.min():.2f} | srednia: {tablica.mean():.2f} | "
-            f"odch.std: {tablica.std():.2f} | "
-            f"wygrane: {wygrane}/{len(tablica)}\n"
-            f"  {'':22s} | czas [ms]: najkrotszy {ms.min():.3f} | najdluzszy {ms.max():.3f} | "
+    wygrane_tekst = "" if wygrane is None else f" | wygrane: {wygrane}/{len(tablica)}"
+    return (f"  {nazwa:{szerokosc}s} | min: {tablica.min():.2f} | srednia: {tablica.mean():.2f} | "
+            f"odch.std: {tablica.std():.2f}{wygrane_tekst}\n"
+            f"  {'':{szerokosc}s} | czas [ms]: najkrotszy {ms.min():.3f} | najdluzszy {ms.max():.3f} | "
             f"srednia {ms.mean():.3f}")
 
 
@@ -676,6 +741,86 @@ def uruchom_sesje(instancje, dziennik, statystyki):
     wypisz_statystyki(instancje, k_instancji, nazwy, dlugosci, czasy, wygrane, remisy)
 
 
+# --------------------------------------------------------------------------
+# Algorytm 2: wspinaczka z multistartem (analogicznie do trybu 1)
+# --------------------------------------------------------------------------
+def uruchom_wspinaczke(instancje, dziennik, statystyki):
+    """Wspinaczka klasyczna (losowa trasa startowa) i wspinaczka ze startem z NN z grupami (k = 5/10/20)
+    uruchamiane razem, zeby mozna je bylo porownac (wygrane liczone w obrebie jednego uruchomienia)."""
+    # liczba restartow R ustawiana osobno dla kazdej instancji (Enter = domyslnie)
+    restarty = {}
+    for plik, macierz in instancje.items():
+        tekst_r = input(f"Liczba restartow R dla {plik} (Enter = {RESTARTY_DOMYSLNIE}): ").strip()
+        if tekst_r and not (tekst_r.isdigit() and int(tekst_r) >= 1):
+            print(f"  Niepoprawne R - dla {plik} uzyto {RESTARTY_DOMYSLNIE}.")
+        restarty[plik] = int(tekst_r) if tekst_r.isdigit() and int(tekst_r) >= 1 else RESTARTY_DOMYSLNIE
+
+    # warianty: (etykieta w konsoli, nazwa algorytmu w plikach, k startowe lub None)
+    warianty = [("Wspinaczka klasyczna", NAZWA_WSPINACZKI, None)]
+    warianty += [(f"Wsp. start NN grupy k={k}", NAZWA_WSPINACZKI_GRUPY, k) for k in K_WSPINACZKA]
+    etykiety = [w[0] for w in warianty]
+
+    dlugosci = {p: {e: [] for e in etykiety} for p in instancje}
+    czasy = {p: {e: [] for e in etykiety} for p in instancje}
+    wygrane = {p: {e: 0 for e in etykiety} for p in instancje}
+    remisy = {p: 0 for p in instancje}
+
+    def wypisz():
+        for plik, macierz in instancje.items():
+            liczba = len(dlugosci[plik][etykiety[0]])
+            if liczba == 0:
+                continue
+            n = len(macierz)
+            print(f"Instancja {plik} ({n}x{n}), R: {restarty[plik]} (uruchomien: {liczba}, remisy: {remisy[plik]})")
+            for e in etykiety:
+                print(opis_statystyk(e, dlugosci[plik][e], wygrane[plik][e], czasy[plik][e], szerokosc=26))
+
+    while True:
+        tekst = input("\nIle razy uruchomic wspinaczki na kazdej instancji (N)? (Enter = koniec): ").strip()
+        if not tekst:
+            break
+        if not tekst.isdigit() or int(tekst) < 1:
+            print("Podaj liczbe calkowita >= 1.")
+            continue
+        for plik, macierz in instancje.items():
+            for _ in range(int(tekst)):
+                wyniki = {}
+                for etykieta, algorytm, k_start in warianty:
+                    t0 = time.perf_counter()
+                    trasa, dlugosc = wspinaczka_multistart(macierz, restarty[plik], k_start)
+                    czas = time.perf_counter() - t0
+                    parametry = opis_wspinaczki(restarty[plik], k_start)
+                    czasy[plik][etykieta].append(czas)
+                    dlugosci[plik][etykieta].append(dlugosc)
+                    wyniki[etykieta] = dlugosc
+                    dziennik.zglos(plik, algorytm, parametry, trasa, dlugosc)
+                    statystyki.dodaj(plik, algorytm, parametry, dlugosc, czas)
+                minimum = min(wyniki.values())
+                zwyciezcy = [e for e, d in wyniki.items() if d <= minimum + 1e-9]
+                if len(zwyciezcy) == 1:
+                    wygrane[plik][zwyciezcy[0]] += 1
+                else:
+                    remisy[plik] += 1
+            statystyki.zapisz()
+            print(f"  ... gotowe {plik}")
+        print()
+        wypisz()
+
+    print("\n=== Wyniki sesji ===")
+    wypisz()
+
+
+def wybierz_i_uruchom(instancje, dziennik, statystyki):
+    print("\nAlgorytm: 1 = NN i NN z grupami\n"
+          "          2 = wspinaczki z multistartem (2-opt): klasyczna (losowy start) i ze startem z NN z grupami\n"
+          f"              (k = {'/'.join(map(str, K_WSPINACZKA))}), porownywane ze soba")
+    wybor = input("Wybierz algorytm (Enter = 1): ").strip()
+    if wybor == "2":
+        uruchom_wspinaczke(instancje, dziennik, statystyki)
+    else:
+        uruchom_sesje(instancje, dziennik, statystyki)
+
+
 def main():
     instancje = wczytaj_instancje()
     dziennik = DziennikRekordow(PLIK_REKORDOW)
@@ -683,7 +828,7 @@ def main():
     print(f"Dziennik rekordow: {os.path.basename(PLIK_REKORDOW)} (wczytano wpisow: {dziennik.wczytane})")
     print(f"Statystyki kumulowane: {os.path.basename(PLIK_STATYSTYK_CSV)} (wczytano uruchomien: {statystyki.wczytane})")
     try:
-        uruchom_sesje(instancje, dziennik, statystyki)
+        wybierz_i_uruchom(instancje, dziennik, statystyki)
     finally:
         dziennik.zamknij()          # zapis oczekujacych rekordow takze przy przerwaniu (Ctrl+C)
         statystyki.zamknij()
