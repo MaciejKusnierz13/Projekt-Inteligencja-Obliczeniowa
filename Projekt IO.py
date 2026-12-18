@@ -28,6 +28,7 @@ import json
 import os
 import random
 import time
+import math
 from datetime import datetime
 from io import StringIO
 
@@ -48,7 +49,11 @@ PLIK_REKORDOW = os.path.join(FOLDER, "najlepsze_wyniki.csv")   # trwaly dziennik
 PLIK_STATYSTYK = os.path.join(FOLDER, "statystyki.json")       # kumulowane statystyki (stan programu)
 PLIK_STATYSTYK_CSV = os.path.join(FOLDER, "statystyki.csv")    # to samo w czytelnej formie (Excel)
 INTERWAL_ZAPISU = 5.0                                          # co ile sekund zapisywac statystyki w trakcie pracy
-
+NAZWA_SA = "Symulowane wyzarzanie"          # wyzarzanie: nazwa do statystyk
+SA_ALFA_DOMYSLNIE = 0.99                    # wyzarzanie: alfa - ile obniza sie temperatura po L losowaniach
+SA_L_DOMYSLNIE = 200                        # wyzarzanie: L - liczba losowan przed obnizeniem temperatury
+SA_TMIN_DOMYSLNIE = 0.001                   # wyzarzanie: minimalna temperatura przy ktorej konczymy algorytm
+SA_RUCHY = ("swap", "insert", "invert")     # wyzarzanie: ruchy
 
 # --------------------------------------------------------------------------
 # Wczytywanie danych
@@ -287,6 +292,116 @@ def wspinaczka_multistart(macierz, restarty=RESTARTY_DOMYSLNIE, k_start=None):
             najlepsza, najlepsza_dlugosc = trasa.copy(), dlugosc
     pozycja_zera = int(np.where(najlepsza == 0)[0][0])
     return [int(m) for m in np.roll(najlepsza, -pozycja_zera)], najlepsza_dlugosc
+
+
+# --------------------------------------------------------------------------
+# 4) Ruchy (swap, insert, invert) i Symulowane Wyzarzanie (SA)
+# --------------------------------------------------------------------------
+def ruch_swap(trasa, i, j):
+    """Zwraca nowa trase z zamienionymi elementami na pozycjach i oraz j"""
+    nowa = list(trasa)
+    nowa[i], nowa[j] = nowa[j], nowa[i]
+    return nowa
+
+def ruch_insert(trasa, i, j):
+    """Wyjmuje element z pozycji i, wstawia go na pozycje j"""
+    nowa = list(trasa)
+    miasto = nowa.pop(i)
+    nowa.insert(j, miasto)
+    return nowa
+
+def ruch_invert(trasa, i, j):
+    """Odwraca fragment trasy od pozycji i do j wlacznie (i < j)"""
+    nowa = list(trasa)
+    nowa[i:j + 1] = nowa[i:j + 1][::-1]
+    return nowa
+
+def wykonaj_ruch(trasa, i, j, typ_ruchu):
+    """Wspolny interfejs dla ruchow swap, insert, invert"""
+    if typ_ruchu == "swap":
+        return ruch_swap(trasa, i, j)
+    if typ_ruchu == "insert":
+        return ruch_insert(trasa, i, j)
+    if typ_ruchu == "invert":
+        return ruch_invert(trasa, i, j)
+    raise ValueError(f"Nieznany typ ruchu: {typ_ruchu}")
+
+
+def losowy_sasiad(trasa, typ_ruchu, rng):
+    """Losuje pare pozycji (i, j) i zwraca (nowa_trasa, i, j).
+    Dla swap i invert: 1 <= i < j < n (pozycja 0 to stale miasto startowe).
+    Dla insert: 1 <= i != j < n."""
+    n = len(trasa)
+    a, b = rng.sample(range(1, n), 2)
+    if typ_ruchu in ("swap", "invert"):
+        i, j = (a, b) if a < b else (b, a)
+        # dla invert pomijamy odwrocenie calej trasy za miastem startowym (delta = 0)
+        while typ_ruchu == "invert" and i == 1 and j == n - 1:
+            a, b = rng.sample(range(1, n), 2)
+            i, j = (a, b) if a < b else (b, a)
+    else:
+        i, j = a, b
+    return wykonaj_ruch(trasa, i, j, typ_ruchu), i, j
+
+
+def dobierz_t0(odleglosci, typ_ruchu="invert", liczba_prob=100, p_pocz=0.8, rng=None):
+    """Dobiera temperature poczatkowa T0 tak, aby na starcie przyjmowac ok. p_pocz (domyslnie 80%)
+    pogorszen: T0 = -srednia_delta_dodatnia / ln(p_pocz)"""
+    if rng is None:
+        rng = random.Random()
+    n = len(odleglosci)
+    pogorszenia = []
+    for _ in range(liczba_prob):
+        trasa = [0] + rng.sample(range(1, n), n - 1)
+        dl_bazowa = dlugosc_trasy(odleglosci, trasa)
+        nowa, _, _ = losowy_sasiad(trasa, typ_ruchu, rng)
+        delta = dlugosc_trasy(odleglosci, nowa) - dl_bazowa
+        if delta > 0:
+            pogorszenia.append(delta)
+    if not pogorszenia:
+        return 1.0
+    srednia_delta = sum(pogorszenia) / len(pogorszenia)
+    return float(-srednia_delta / math.log(p_pocz))
+
+
+def symulowane_wyzarzanie(macierz, t0=None, alfa=SA_ALFA_DOMYSLNIE, L=SA_L_DOMYSLNIE,
+                          tmin=SA_TMIN_DOMYSLNIE, typ_ruchu="invert", trasa_start=None, ziarno=None):
+    """Metaheurystyka symulowanego wyzarzania (SA) dla TSP.
+    Zwraca (najlepsza_trasa, najlepsza_dlugosc, uzyte_t0).
+    Trasa zawsze zaczyna sie od miasta 0."""
+    odleglosci = macierz.to_numpy() if hasattr(macierz, "to_numpy") else macierz
+    n = len(odleglosci)
+    rng = random.Random(ziarno)
+
+    if trasa_start is None:
+        trasa = [0] + rng.sample(range(1, n), n - 1)
+    else:
+        trasa = list(trasa_start)
+        poz_zera = trasa.index(0)
+        trasa = trasa[poz_zera:] + trasa[:poz_zera]
+
+    if t0 is None:
+        t0 = dobierz_t0(odleglosci, typ_ruchu=typ_ruchu, rng=rng)
+
+    dlugosc = dlugosc_trasy(odleglosci, trasa)
+    najlepsza_trasa = list(trasa)
+    najlepsza_dlugosc = dlugosc
+
+    T = float(t0)
+    while T > tmin:
+        for _ in range(L):
+            nowa, _, _ = losowy_sasiad(trasa, typ_ruchu, rng)
+            nowa_dlugosc = dlugosc_trasy(odleglosci, nowa)
+            delta = nowa_dlugosc - dlugosc
+            if delta <= 0 or rng.random() < math.exp(-delta / T):
+                trasa = nowa
+                dlugosc = nowa_dlugosc
+                if dlugosc < najlepsza_dlugosc:
+                    najlepsza_trasa = list(trasa)
+                    najlepsza_dlugosc = dlugosc
+        T *= alfa
+
+    return najlepsza_trasa, najlepsza_dlugosc, float(t0)
 
 
 # --------------------------------------------------------------------------
@@ -810,13 +925,87 @@ def uruchom_wspinaczke(instancje, dziennik, statystyki):
     wypisz()
 
 
+# --------------------------------------------------------------------------
+# Algorytm 3: symulowane wyzarzanie (SA)
+# --------------------------------------------------------------------------
+def uruchom_sa(instancje, dziennik, statystyki):
+    print("\nTyp ruchu dla SA: 1 = invert (domyslnie), 2 = swap, 3 = insert")
+    wybor_ruchu = input("Wybierz ruch (Enter = 1): ").strip()
+    mapa_ruchow = {"1": "invert", "2": "swap", "3": "insert"}
+    typ_ruchu = mapa_ruchow.get(wybor_ruchu, "invert")
+
+    tekst_t0 = input("Temperatura poczatkowa T0 (Enter = automatycznie z reguly 80%): ").strip()
+    t0_reczne = float(tekst_t0.replace(",", ".")) if tekst_t0 else None
+
+    tekst_alfa = input(f"Wspolczynnik chlodzenia alfa (Enter = {SA_ALFA_DOMYSLNIE}): ").strip()
+    alfa = float(tekst_alfa.replace(",", ".")) if tekst_alfa else SA_ALFA_DOMYSLNIE
+
+    tekst_L = input(f"Liczba losowan L na poziom temperatury (Enter = {SA_L_DOMYSLNIE}): ").strip()
+    L = int(tekst_L) if tekst_L.isdigit() and int(tekst_L) >= 1 else SA_L_DOMYSLNIE
+
+    tekst_tmin = input(f"Temperatura koncowa Tmin (Enter = {SA_TMIN_DOMYSLNIE}): ").strip()
+    tmin = float(tekst_tmin.replace(",", ".")) if tekst_tmin else SA_TMIN_DOMYSLNIE
+
+    tekst_ziarno = input("Ziarno generatora dla pierwszego uruchomienia (Enter = losowe): ").strip()
+    ziarno_bazowe = int(tekst_ziarno) if tekst_ziarno.isdigit() else None
+
+    dlugosci = {p: [] for p in instancje}
+    czasy = {p: [] for p in instancje}
+
+    while True:
+        tekst_n = input("\nIle razy uruchomic SA na kazdej instancji (N)? (Enter = koniec): ").strip()
+        if not tekst_n:
+            break
+        if not tekst_n.isdigit() or int(tekst_n) < 1:
+            print("Podaj liczbe calkowita >= 1.")
+            continue
+        liczba = int(tekst_n)
+
+        for plik, macierz in instancje.items():
+            for nr in range(liczba):
+                ziarno = None if ziarno_bazowe is None else ziarno_bazowe + nr
+                t0_czas = time.perf_counter()
+                trasa, dlugosc, uzyte_t0 = symulowane_wyzarzanie(
+                    macierz, t0=t0_reczne, alfa=alfa, L=L, tmin=tmin,
+                    typ_ruchu=typ_ruchu, ziarno=ziarno
+                )
+                czas = time.perf_counter() - t0_czas
+                czasy[plik].append(czas)
+                dlugosci[plik].append(dlugosc)
+                parametry = opis_sa(typ_ruchu, uzyte_t0, alfa, L, tmin, auto_t0=(t0_reczne is None))
+                dziennik.zglos(plik, NAZWA_SA, parametry, trasa, dlugosc)
+                statystyki.dodaj(plik, NAZWA_SA, parametry, dlugosc, czas)
+            statystyki.zapisz()
+            print(f"  ... gotowe {plik}")
+
+        print()
+        for plik in instancje:
+            if dlugosci[plik]:
+                opis_t0_konsola = "auto" if t0_reczne is None else f"{t0_reczne:g}"
+                print(f"Instancja {plik}, ruch={typ_ruchu}, T0={opis_t0_konsola}, alfa={alfa}, L={L}, Tmin={tmin} "
+                      f"(uruchomien: {len(dlugosci[plik])})")
+                print(opis_statystyk(NAZWA_SA, dlugosci[plik], None, czasy[plik], szerokosc=24))
+
+
+def opis_sa(typ_ruchu, t0, alfa, L, tmin, auto_t0=False):
+    """Tekst parametrow SA uzywany jako klucz w dzienniku rekordow i statystykach."""
+    opis_t0 = "auto" if auto_t0 else f"{t0:g}"
+    return f"ruch={typ_ruchu}, T0={opis_t0}, alfa={alfa}, L={L}, Tmin={tmin}"
+
+
+# --------------------------------------------------------------------------
+# Wybór algorytmu do uruchomienia
+# --------------------------------------------------------------------------
 def wybierz_i_uruchom(instancje, dziennik, statystyki):
     print("\nAlgorytm: 1 = NN i NN z grupami\n"
           "          2 = wspinaczki z multistartem (2-opt): klasyczna (losowy start) i ze startem z NN z grupami\n"
-          f"              (k = {'/'.join(map(str, K_WSPINACZKA))}), porownywane ze soba")
+          f"              (k = {'/'.join(map(str, K_WSPINACZKA))}), porownywane ze soba\n"
+          "          3 = symulowane wyzarzanie (SA) z wyborem ruchu (invert / swap / insert)")
     wybor = input("Wybierz algorytm (Enter = 1): ").strip()
     if wybor == "2":
         uruchom_wspinaczke(instancje, dziennik, statystyki)
+    elif wybor == "3":
+        uruchom_sa(instancje, dziennik, statystyki)
     else:
         uruchom_sesje(instancje, dziennik, statystyki)
 

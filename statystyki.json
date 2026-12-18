@@ -649,6 +649,36 @@
    "czas_max": 0.2064808001741767,
    "czas_srednia": 0.07603688327792353,
    "ostatnio": "2026-12-15 20:59:57"
+  },
+  "Dane_TSP_48.xlsx|Symulowane wyzarzanie|ruch=invert, T0=auto, alfa=0.99, L=200, Tmin=0.001": {
+   "n": 10,
+   "srednia": 10756.5,
+   "m2": 69708.49999999968,
+   "min": 10628.0,
+   "czas_min": 5.926958199997898,
+   "czas_max": 6.556179200008046,
+   "czas_srednia": 6.23742394000292,
+   "ostatnio": "2026-12-18 19:41:32"
+  },
+  "Dane_TSP_76.xlsx|Symulowane wyzarzanie|ruch=invert, T0=auto, alfa=0.99, L=200, Tmin=0.001": {
+   "n": 10,
+   "srednia": 110999.34602876818,
+   "m2": 15601826.257725656,
+   "min": 109174.82096799115,
+   "czas_min": 7.3104005999921355,
+   "czas_max": 15.545607299980475,
+   "czas_srednia": 11.405323389996193,
+   "ostatnio": "2026-12-18 19:43:26"
+  },
+  "Dane_TSP_127.xlsx|Symulowane wyzarzanie|ruch=invert, T0=auto, alfa=0.99, L=200, Tmin=0.001": {
+   "n": 10,
+   "srednia": 124065.84679491622,
+   "m2": 72645936.93875283,
+   "min": 119524.6345778462,
+   "czas_min": 8.16811779999989,
+   "czas_max": 16.542382800020278,
+   "czas_srednia": 11.840150590008124,
+   "ostatnio": "2026-12-18 19:45:25"
   }
  },
  "porownania": {
